@@ -9,6 +9,9 @@
 
     # Modelleri her karede çalıştır (en yavaş, en doğru)
     python src/main.py --source videos/ornek.mp4 --detect-every 1
+
+    # İzleri Görev Kontrol Paneli'nde haritada göster (panel açık olmalı)
+    python src/main.py --source videos/ornek.mp4 --c2 --cam-lat 39.9208 --cam-lon 32.8541 --cam-alt 120
 """
 
 import argparse
@@ -18,6 +21,7 @@ from pathlib import Path
 
 import cv2
 
+from c2_bridge import C2Bridge, add_arguments as add_c2_arguments
 from detectors import Detector
 from draw import draw_hud, draw_tracks
 from fps_counter import FPSCounter
@@ -41,6 +45,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--snapshots", type=int, default=0,
                    help="Videodan eşit aralıklarla bu kadar ekran görüntüsünü docs/ klasörüne kaydet (README için)")
     p.add_argument("--no-show", action="store_true", help="Pencere açma (sadece kaydet)")
+    add_c2_arguments(p)
     return p.parse_args()
 
 
@@ -90,6 +95,11 @@ def main() -> None:
         raise SystemExit(f"Kaynak açılamadı: {args.source}")
 
     writer, out_path = open_writer(cap, args.source) if args.save else (None, None)
+    bridge = None
+    if args.c2:
+        bridge = C2Bridge(args, int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)),
+                          int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+        print(f"Panele gönderiliyor: {args.c2_url} (kaynak: {args.c2_source})")
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     snapshot_frames = plan_snapshots(total_frames, args.snapshots)
     saved_snapshots: list[Path] = []
@@ -131,6 +141,8 @@ def main() -> None:
                 frames_with_detection += 1
 
             history.update([t for t in tracks if t.track_id >= 0])
+            if bridge is not None:
+                bridge.send(tracks)
             fps.tick()
             draw_tracks(frame, tracks, history)
             draw_hud(frame, fps.fps, len(tracks), len(history.seen_ids),
@@ -156,6 +168,8 @@ def main() -> None:
                     print(f"Ekran görüntüsü kaydedildi: {path}")
     finally:
         cap.release()
+        if bridge is not None:
+            bridge.close()
         if writer is not None:
             writer.release()
         cv2.destroyAllWindows()
